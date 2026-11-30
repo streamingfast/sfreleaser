@@ -28,7 +28,7 @@ func Test_resolveBuildDirectory(t *testing.T) {
 
 		directory, err := resolveBuildDirectory("", "/work/project", "project")
 		require.NoError(t, err)
-		assert.Equal(t, "/runner/temp/sfreleaser/project", directory)
+		assert.Equal(t, "/runner/temp/sfreleaser-build/project", directory)
 	})
 
 	t.Run("cache directory, per checkout", func(t *testing.T) {
