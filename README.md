@@ -37,7 +37,7 @@ global:
 sfreleaser release v1.2.3 --non-interactive
 ```
 
-The build directory `sfreleaser` writes its generated files to (Goreleaser configuration, release notes, token env file, binaries) is outside of the project so the dirty check never trips on it: `$RUNNER_TEMP/sfreleaser/<project>` on GitHub Actions, else `<user cache dir>/sfreleaser/build/<project>-<hash>`, one per checkout. The path is printed on every run. The global `--build-dir` flag (config at `global.build-dir`) overrides it, relative to the working directory when not absolute; `--build-dir build` brings back the previous in-project `build/` directory, which must then be ignored by Git.
+The build directory `sfreleaser` writes its generated files to (Goreleaser configuration, release notes, token env file, binaries) is outside of the project so the dirty check never trips on it: `$RUNNER_TEMP/sfreleaser-build/<project>` on GitHub Actions, else `<user cache dir>/sfreleaser/build/<project>-<hash>`, one per checkout. The path is printed on every run. The global `--build-dir` flag (config at `global.build-dir`) overrides it, relative to the working directory when not absolute; `--build-dir build` brings back the previous in-project `build/` directory, which must then be ignored by Git.
 
 The GitHub Actions `GITHUB_TOKEN` can only write to its own repository, not to the Homebrew tap. Set `HOMEBREW_TAP_TOKEN` to a token that can write to the tap; it is then used only for the tap. Like `GITHUB_TOKEN`, it is written to `.env.release` in the build directory, readable only by the user.
 

@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v0.20.4
+
+### Fixed
+
+- Fix `Unable to create build directory ... not a directory` on GitHub Actions: the build directory is now `$RUNNER_TEMP/sfreleaser-build/<project>`, `$RUNNER_TEMP/sfreleaser` being the `sfreleaser` binary installed by the `streamingfast/actions/sfreleaser/detect` action.
+
 ## v0.20.3
 
 ### Changed

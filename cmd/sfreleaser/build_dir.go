@@ -15,7 +15,7 @@ import (
 // project so the Git working tree is never made dirty by a build, in order:
 //
 //   - the configured directory, resolved against the working directory when relative
-//   - '$RUNNER_TEMP/sfreleaser/<project>' on GitHub Actions
+//   - '$RUNNER_TEMP/sfreleaser-build/<project>' on GitHub Actions
 //   - '<user cache dir>/sfreleaser/build/<project>-<hash of the working directory>'
 func resolveBuildDirectory(configured, workingDirectory, project string) (string, error) {
 	if configured != "" {
@@ -26,8 +26,9 @@ func resolveBuildDirectory(configured, workingDirectory, project string) (string
 		return filepath.Join(workingDirectory, configured), nil
 	}
 
+	// Not '$RUNNER_TEMP/sfreleaser', it's the binary installed by 'streamingfast/actions/sfreleaser/detect'.
 	if runnerTemp := os.Getenv("RUNNER_TEMP"); runnerTemp != "" {
-		return filepath.Join(runnerTemp, "sfreleaser", project), nil
+		return filepath.Join(runnerTemp, "sfreleaser-build", project), nil
 	}
 
 	cacheDir, err := sfreleaserCacheDir()
