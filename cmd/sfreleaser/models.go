@@ -311,6 +311,10 @@ type ReleaseModel struct {
 	// ZigPath overrides the zig binary of the native builder.
 	ZigPath string
 
+	// Local is set by 'release package', whose artifacts are never released on GitHub: nothing
+	// is inferred from the GitHub repository.
+	Local bool
+
 	Brew *BrewReleaseModel
 
 	// Rust is populated only if config if of type Rust
@@ -333,7 +337,9 @@ func tapRepository(global *GlobalModel, tapRepo string) (owner string, name stri
 	return global.Owner, tapRepo
 }
 
-func (m *ReleaseModel) populate(cmd *cobra.Command, global *GlobalModel) {
+// populateArtifacts reads what 'release' and 'release package' share, the flags of
+// [artifactFlags] and the README and LICENSE files.
+func (m *ReleaseModel) populateArtifacts(cmd *cobra.Command, global *GlobalModel) {
 	m.ReadmeRelativePath = findFile(global.WorkingDirectory, orMatcher(
 		caseInsensitiveMatcher("README.md"),
 		caseInsensitiveMatcher("README"),
@@ -344,7 +350,6 @@ func (m *ReleaseModel) populate(cmd *cobra.Command, global *GlobalModel) {
 		caseInsensitiveMatcher("LICENSE"),
 	))
 
-	m.NoBinaries = sflags.MustGetBool(cmd, "no-binaries")
 	m.CgoDisabled = sflags.MustGetBool(cmd, "cgo-disabled")
 	m.ChecksumsDisabled = sflags.MustGetBool(cmd, "checksums-disabled")
 	m.Deb = sflags.MustGetBool(cmd, "deb")
@@ -359,6 +364,11 @@ func (m *ReleaseModel) populate(cmd *cobra.Command, global *GlobalModel) {
 	m.DebSmokeTest = sflags.MustGetBool(cmd, "deb-smoke-test")
 	m.Builder = mustGetBuilder(cmd, global)
 	m.ZigPath = zigPathValue(cmd, global)
+}
+
+func (m *ReleaseModel) populate(cmd *cobra.Command, global *GlobalModel) {
+	m.populateArtifacts(cmd, global)
+	m.NoBinaries = sflags.MustGetBool(cmd, "no-binaries")
 
 	tapRepoOwner, tapRepoName := tapRepository(global, sflags.MustGetString(cmd, "brew-tap-repo"))
 

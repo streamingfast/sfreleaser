@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -75,6 +76,51 @@ func Test_selectNativeTargets(t *testing.T) {
 			assert.Equal(t, tt.expected, ids(targets))
 		})
 	}
+}
+
+func Test_resolveNativeTargets(t *testing.T) {
+	tests := []struct {
+		name      string
+		project   []string
+		all       bool
+		requested []string
+		expected  []string
+		expectErr string
+	}{
+		{name: "unset, host by default", expected: []string{"darwin-arm64"}},
+		{name: "unset, all", all: true, expected: []string{"darwin-amd64", "darwin-arm64", "linux-amd64", "linux-arm64"}},
+		{name: "unset, requested", requested: []string{"linux/amd64"}, expected: []string{"linux-amd64"}},
+		{name: "set, nothing requested builds the set", project: []string{"linux/amd64"}, expected: []string{"linux-amd64"}},
+		{name: "set, all is the set", project: []string{"linux/amd64"}, all: true, expected: []string{"linux-amd64"}},
+		{name: "set, os alone", project: []string{"linux"}, expected: []string{"linux-amd64", "linux-arm64"}},
+		{name: "set, requested narrows", project: []string{"linux"}, requested: []string{"linux-arm64"}, expected: []string{"linux-arm64"}},
+		{name: "set, requested the set", project: []string{"Linux/AMD64"}, requested: []string{"linux/amd64"}, expected: []string{"linux-amd64"}},
+		{name: "set, requested outside", project: []string{"linux/amd64"}, requested: []string{"linux/arm64"}, expectErr: `"linux-arm64" is not in the platforms of the project (release.platforms: linux-amd64)`},
+		{name: "set, requested os outside", project: []string{"linux/amd64"}, requested: []string{"darwin"}, expectErr: "is not in the platforms of the project"},
+		{name: "set, invalid entry", project: []string{"windows/amd64"}, expectErr: "invalid 'release.platforms' config value"},
+		{name: "unset, unknown requested", requested: []string{"windows"}, expectErr: "has no target"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			targets, err := resolveNativeTargets(tt.project, tt.all, tt.requested, "darwin", "arm64")
+			if tt.expectErr != "" {
+				require.ErrorContains(t, err, tt.expectErr)
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, tt.expected, targetIDs(targets))
+		})
+	}
+}
+
+func Test_configuredPlatforms(t *testing.T) {
+	assert.Empty(t, configuredPlatforms())
+
+	viper.Set("release.platforms", []string{"linux/amd64"})
+	t.Cleanup(func() { viper.Set("release.platforms", nil) })
+	assert.Equal(t, []string{"linux/amd64"}, configuredPlatforms())
 }
 
 func Test_nativeTarget_env(t *testing.T) {
