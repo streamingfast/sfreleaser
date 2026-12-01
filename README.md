@@ -43,13 +43,40 @@ The GitHub Actions `GITHUB_TOKEN` can only write to its own repository, not to t
 
 ### Native builder
 
-`--builder=native` (config at `release.builder`, honored by `build` and `release`), the default for Go projects since `v0.18.1`, builds the binaries of a Go application with `go build` directly, without Docker nor the `goreleaser-cross` image. Cgo code is cross-compiled with [zig](https://ziglang.org): the pinned zig version is used from `PATH` when it is the one installed, otherwise it is downloaded once to the sfreleaser cache directory (`--zig-path`, config at `release.zig-path`, points to another binary). The macOS SDK stubs darwin binaries link against are embedded in `sfreleaser`, and written to the same cache directory. With `cgo-disabled`, zig is not needed at all.
+`--builder=native` (config at `release.builder`, honored by `release package` and `release`, and by the deprecated `build`), the default for Go projects since `v0.18.1`, builds the binaries of a Go application with `go build` directly, without Docker nor the `goreleaser-cross` image. Cgo code is cross-compiled with [zig](https://ziglang.org): the pinned zig version is used from `PATH` when it is the one installed, otherwise it is downloaded once to the sfreleaser cache directory (`--zig-path`, config at `release.zig-path`, points to another binary). The macOS SDK stubs darwin binaries link against are embedded in `sfreleaser`, and written to the same cache directory. With `cgo-disabled`, zig is not needed at all.
 
 The binaries are written to `dist/<os>-<arch>/<binary>` in the build directory. Linux binaries require glibc 2.17 or later, darwin ones macOS 11 or later. The build does not see the host's C flags, include and library paths, `go env -w` settings nor `go.work`, as with Goreleaser's container.
 
 The embedded macOS SDK only covers what Go itself links (`libSystem`, `libresolv`, `libobjc`, `CoreFoundation` and `Security`) and the `mach/mach_vm.h` header `prometheus/client_golang` includes. A project whose cgo code includes other Apple headers (`<CoreFoundation/CoreFoundation.h>`, ...) or links other frameworks (`IOKit`, `Foundation`, ...) for darwin must keep `--builder=goreleaser-docker`, whose image has the full SDK. Likewise, cgo dependencies found through `pkg-config` are not available. Linux binaries link LLVM's unwinder, which prebuilt Rust libraries such as `wasmtime-go`'s need.
 
 On `release`, the binaries are packaged as Goreleaser did (`<project>_<os>_<arch>.tar.gz` holding the binary, README and LICENSE, plus `checksums.txt` unless `checksums-disabled`), attached to the draft release created with `gh`, and the Homebrew formula is rendered and committed to the tap (or opened as a pull request with `brew-pull-request`) unless `brew-disabled`.
+
+#### Packaging without releasing
+
+`sfreleaser build` is deprecated in favor of `sfreleaser release package`.
+
+`sfreleaser release package [<version>]` builds the artifacts of `release` (binaries, archives, `.deb` packages with `deb: true`, `checksums.txt`) and stops before anything else: no changelog, GitHub, tag, Git state check nor Homebrew. It is meant for a project that is packaged but never released, for example a Debian package copied to hosts and installed by a provisioning tool. It requires the native builder, reads the `release:` config section like `release` (`deb*`, `cgo-disabled`, ...) and has its own `--platform linux/amd64` (all by default) and `--output-dir`:
+
+```yaml
+global:
+  language: golang
+  kind: application
+  binary: sfopctl
+release:
+  deb: true
+  cgo-disabled: true
+  platforms: [linux/amd64]
+```
+
+```bash
+sfreleaser release package --root monitor --platform linux/amd64 --output-dir dist v0.1.0
+```
+
+`--output-dir` (relative to the working directory) receives `<binary>_<version>_<arch>.deb`, the archives, `checksums.txt` and `<os>-<arch>/<binary>`, and an `ARTIFACT <path>` line is printed for each file; the `.deb` of an older version in it is removed. Without a version, the version is `0.0.0~<commit UTC time>.<short hash>` (with `.dirty` for a dirty working tree), a valid Debian version that sorts in commit order. The `.deb` metadata is never read from GitHub: description from the README (else the binary name), license from the LICENSE file, homepage only when configured.
+
+`release.platforms` declares once the platforms the project builds for, `release: { platforms: [linux/amd64] }` for a project only ever deployed on Linux amd64. It applies to `release package`, `release` and the deprecated `build` (native builder): with it, they build exactly those platforms without `--platform` (and `build --all`) and the `.deb` is only produced for them. `--platform` narrows within them and a platform outside fails with an error. Unset, all platforms are built as before.
+
+The project may live in a subdirectory of a Go module (`--root <dir>`, or run in it): its own `go.mod` or the parent's both work, the binary being `<dir>/cmd/<binary>`. The `.sfreleaser` file is read from that directory, not searched in the parents, and `binary` must be set as it defaults to the directory name.
 
 #### Debian packages
 

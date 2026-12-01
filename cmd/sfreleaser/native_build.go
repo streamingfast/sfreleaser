@@ -10,10 +10,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/spf13/viper"
 )
 
 // nativeTarget is one platform the native builder produces a binary for. ID matches the
@@ -69,6 +72,60 @@ func selectNativeTargets(all bool, platforms []string, hostOS, hostArch string) 
 	}
 
 	return selected, nil
+}
+
+// normalizePlatforms lowercases platforms and writes them 'os-arch', 'linux/amd64' being accepted.
+func normalizePlatforms(platforms []string) []string {
+	normalized := make([]string, len(platforms))
+	for i, platform := range platforms {
+		normalized[i] = strings.Replace(strings.ToLower(strings.TrimSpace(platform)), "/", "-", 1)
+	}
+	return normalized
+}
+
+// configuredPlatforms are the platforms the project builds for, the 'release.platforms' config
+// value, empty when it builds for all of them.
+func configuredPlatforms() []string {
+	return viper.GetStringSlice("release.platforms")
+}
+
+// resolveNativeTargets returns the targets to build. The project builds for projectPlatforms
+// ('release.platforms', all targets when empty). With all, or without requested platforms when
+// the project declares its own, that is the whole set. Otherwise it is the requested platforms,
+// or the host's when none, which must all be within the set.
+func resolveNativeTargets(projectPlatforms []string, all bool, requested []string, hostOS, hostArch string) ([]nativeTarget, error) {
+	project := nativeTargets
+	if len(projectPlatforms) > 0 {
+		var err error
+		if project, err = selectNativeTargets(false, normalizePlatforms(projectPlatforms), hostOS, hostArch); err != nil {
+			return nil, fmt.Errorf("invalid 'release.platforms' config value: %w", err)
+		}
+	}
+
+	if all || (len(requested) == 0 && len(projectPlatforms) > 0) {
+		return project, nil
+	}
+
+	selected, err := selectNativeTargets(false, normalizePlatforms(requested), hostOS, hostArch)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, target := range selected {
+		if !slices.ContainsFunc(project, func(candidate nativeTarget) bool { return candidate.ID == target.ID }) {
+			return nil, fmt.Errorf("the platform %q is not in the platforms of the project (release.platforms: %s)", target.ID, strings.Join(targetIDs(project), ", "))
+		}
+	}
+
+	return selected, nil
+}
+
+func targetIDs(targets []nativeTarget) []string {
+	ids := make([]string, len(targets))
+	for i, target := range targets {
+		ids[i] = target.ID
+	}
+	return ids
 }
 
 func nativeTargetIDs() []string {

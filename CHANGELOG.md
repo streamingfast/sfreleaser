@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v0.21.0
+
+### Added
+
+- Add `sfreleaser release package [<version>]`, which builds what `release` would attach to a GitHub release (native builder binaries, archives, `.deb` packages with `deb: true`, `checksums.txt`) and stops there: no changelog, GitHub, tag, Git state check nor Homebrew. It is meant for projects that are packaged but never released, and takes the build flags and `release:` config of `release` (`deb*`, `cgo-disabled`, `zig-path`, `checksums-disabled`, `pre-build-hooks`). `--platform linux/amd64` selects the platforms (all by default) and `--output-dir <dir>` copies the `.deb`s, archives, checksums and binaries (`<dir>/<os>-<arch>/<binary>`) to a known directory, printing an `ARTIFACT <path>` line per file and removing the older `.deb` of the same package and architecture.
+- Add the `release.platforms` config value (a list like `[linux/amd64]`, `os/arch`, `os-arch` or a bare `os`) restricting the platforms a native-builder project builds for, honored by `build`, `release package` and `release` so the archives, `.deb` and checksums only cover them. Without `--platform`, `build` and `release package` build all of them, `--all` is these platforms, and `--platform` narrows within them, a platform outside failing with an error.
+- Without a `<version>`, `release package` uses the Debian-valid `0.0.0~<commit UTC time>.<short hash>` (`.dirty` appended for a dirty working tree), which keeps development builds in commit order.
+- A `.deb` of `release package` infers nothing from GitHub: no `gh repo view` and no default GitHub homepage. The description falls back on the README then the binary name, the license on the LICENSE file.
+
+### Deprecated
+
+- Deprecate `sfreleaser build` in favor of `sfreleaser release package`, which builds the same artifacts of a Go application and also packages them, the Debian packages included, without any GitHub requirement. `build` still works and only prints a deprecation warning, it is the only command building Rust and Substreams projects and goreleaser-docker builds for now.
+
 ## v0.20.4
 
 ### Fixed

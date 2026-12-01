@@ -279,16 +279,44 @@ func findSubstreamsPackages(root string) ([]string, error) {
 func releaseGithubNative(global *GlobalModel, release *ReleaseModel, githubRelease *GitHubReleaseModel) {
 	outputDir := filepath.Join(global.BuildDirectory, "dist")
 
+	targets, err := resolveNativeTargets(configuredPlatforms(), true, nil, runtime.GOOS, runtime.GOARCH)
+	cli.NoError(err, "Invalid platforms")
+
+	artifacts := buildNativeReleaseArtifacts(global, release, targets, outputDir)
+	releaseGithubDraft(global, release, githubRelease, artifacts.Assets...)
+	release.Brew.Archives = artifacts.Archives
+
+	if !release.Brew.Disabled && !release.Brew.Deferred {
+		_, err := publishBrewFormula(global, release, artifacts.Archives)
+		cli.NoError(err, "Unable to update the Homebrew formula")
+	}
+}
+
+// nativeReleaseArtifacts is what the native builder produces for a release.
+type nativeReleaseArtifacts struct {
+	// Binaries maps a target id to the path of its binary.
+	Binaries map[string]string
+	Archives []nativeArchive
+	Packages []debPackage
+	// Assets are the files of the release: archives, packages and the checksums.
+	Assets []string
+	// Checksums is the path of 'checksums.txt', empty when disabled.
+	Checksums string
+}
+
+// buildNativeReleaseArtifacts builds the binaries of the targets with the native builder and
+// packages them as Goreleaser did, with the Debian packages and checksums when enabled, into
+// outputDir.
+func buildNativeReleaseArtifacts(global *GlobalModel, release *ReleaseModel, targets []nativeTarget, outputDir string) (artifacts nativeReleaseArtifacts) {
 	fmt.Println()
-	fmt.Printf("Building %d target(s) with the native builder\n", len(nativeTargets))
-	var binaries map[string]string
+	fmt.Printf("Building %d target(s) with the native builder\n", len(targets))
 	err := runInterruptible(func(ctx context.Context) (err error) {
-		binaries, err = nativeBuild(ctx, nativeBuildOptions{
+		artifacts.Binaries, err = nativeBuild(ctx, nativeBuildOptions{
 			Binary: global.Binary,
 			// Goreleaser stamped the version without its 'v'.
 			Version:     strings.TrimPrefix(release.Version, "v"),
 			CgoDisabled: release.CgoDisabled,
-			Targets:     nativeTargets,
+			Targets:     targets,
 			OutputDir:   outputDir,
 			ZigPath:     release.ZigPath,
 		})
@@ -306,35 +334,33 @@ func releaseGithubNative(global *GlobalModel, release *ReleaseModel, githubRelea
 		files = defaultArchiveFiles(".")
 	}
 
-	archives, err := packageNativeArchives(nativePackageOptions{
+	artifacts.Archives, err = packageNativeArchives(nativePackageOptions{
 		Project:   global.Project,
 		Binary:    global.Binary,
-		Binaries:  binaries,
+		Binaries:  artifacts.Binaries,
 		Files:     files,
 		ModTime:   nativeArchiveModTime(),
 		OutputDir: outputDir,
 	})
 	cli.NoError(err, "Unable to package the binaries")
 
-	var assets []string
-	for _, archive := range archives {
-		assets = append(assets, archive.Path)
+	for _, archive := range artifacts.Archives {
+		artifacts.Assets = append(artifacts.Assets, archive.Path)
 	}
 
 	// The packages are release assets and in the checksums, but not in the Homebrew formula.
-	released := archives
+	released := artifacts.Archives
 	if release.Deb {
 		debConfig, err := debConfigFor(global, release)
 		cli.NoError(err, "Unable to describe the Debian packages")
 
-		var packages []debPackage
 		err = runInterruptible(func(ctx context.Context) (err error) {
-			packages, err = buildDebPackages(ctx, debOptions{
+			artifacts.Packages, err = buildDebPackages(ctx, debOptions{
 				Name:       global.Binary,
 				Version:    release.Version,
 				ConfigPath: debConfigPath(global, release),
 				Config:     debConfig,
-				Binaries:   binaries,
+				Binaries:   artifacts.Binaries,
 				OutputDir:  outputDir,
 				SmokeTest:  release.DebSmokeTest,
 			})
@@ -342,25 +368,19 @@ func releaseGithubNative(global *GlobalModel, release *ReleaseModel, githubRelea
 		})
 		cli.NoError(err, "Unable to build the Debian packages")
 
-		released = append(slices.Clone(archives), packages...)
-		for _, pkg := range packages {
-			assets = append(assets, pkg.Path)
+		released = append(slices.Clone(artifacts.Archives), artifacts.Packages...)
+		for _, pkg := range artifacts.Packages {
+			artifacts.Assets = append(artifacts.Assets, pkg.Path)
 		}
 	}
 
 	if !release.ChecksumsDisabled {
-		checksums := filepath.Join(outputDir, "checksums.txt")
-		cli.NoError(writeChecksums(checksums, released), "Unable to write %q", checksums)
-		assets = append(assets, checksums)
+		artifacts.Checksums = filepath.Join(outputDir, "checksums.txt")
+		cli.NoError(writeChecksums(artifacts.Checksums, released), "Unable to write %q", artifacts.Checksums)
+		artifacts.Assets = append(artifacts.Assets, artifacts.Checksums)
 	}
 
-	releaseGithubDraft(global, release, githubRelease, assets...)
-	release.Brew.Archives = archives
-
-	if !release.Brew.Disabled && !release.Brew.Deferred {
-		_, err := publishBrewFormula(global, release, archives)
-		cli.NoError(err, "Unable to update the Homebrew formula")
-	}
+	return artifacts
 }
 
 // prereleaseVersionRegex splits a version in its release line prefix, like 'reth-', its
@@ -463,11 +483,15 @@ func debConfigFor(global *GlobalModel, release *ReleaseModel) (debConfigOptions,
 		Name:        global.Binary,
 		Maintainer:  cmp.Or(release.DebMaintainer, debMaintainer()),
 		Description: release.DebDescription,
-		Homepage:    cmp.Or(release.DebHomepage, fmt.Sprintf("https://github.com/%s/%s", global.Owner, global.Project)),
+		Homepage:    release.DebHomepage,
 		License:     release.DebLicense,
 		Depends:     release.DebDepends,
 		Recommends:  release.DebRecommends,
 		Dir:         global.ResolveFile(release.DebDir),
+	}
+
+	if options.Homepage == "" && !release.Local {
+		options.Homepage = fmt.Sprintf("https://github.com/%s/%s", global.Owner, global.Project)
 	}
 
 	if options.License == "" && release.LicenseRelativePath != nil {
@@ -478,7 +502,7 @@ func debConfigFor(global *GlobalModel, release *ReleaseModel) (debConfigOptions,
 		options.Description = readmeDescription(global.ResolveFile(*release.ReadmeRelativePath))
 	}
 
-	if options.Description == "" || options.License == "" {
+	if !release.Local && (options.Description == "" || options.License == "") {
 		var metadata repositoryMetadata
 		if output, _, err := maybeResultOf("gh repo view", global.Owner+"/"+global.Project, "--json description,licenseInfo"); err != nil {
 			zlog.Debug("unable to read the repository metadata", zap.Error(err))

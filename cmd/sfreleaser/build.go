@@ -60,8 +60,8 @@ var BuildCmd = Command(nil,
 		flags.Bool("cgo-disabled", false, "Build the binaries with CGO_ENABLED=0, statically linked, also enabled by the 'release.cgo-disabled' config value")
 
 		// Flag specific to build
-		flags.Bool("all", false, "Build for all platforms and not your current machine")
-		flags.StringArrayP("platform", "P", nil, "Run only for those platform (repeat --platform <value> for multiple platforms), platform are defined as 'os/arch' (e.g. 'linux/amd64', dash separator also accepted), use 'darwin' to build for macOS and 'windows' for Windows (if activated)")
+		flags.Bool("all", false, "Build for all platforms (of the 'release.platforms' config value when set) and not your current machine")
+		flags.StringArrayP("platform", "P", nil, "Run only for those platform (repeat --platform <value> for multiple platforms), platform are defined as 'os/arch' (e.g. 'linux/amd64', dash separator also accepted), use 'darwin' to build for macOS and 'windows' for Windows (if activated), must be within the 'release.platforms' config value when set, which is also what is built when no platform is given")
 	}),
 	Execute(func(cmd *cobra.Command, args []string) error {
 		sigs := make(chan os.Signal, 1)
@@ -81,6 +81,9 @@ var BuildCmd = Command(nil,
 		// Forces our exit handler (if any) to run
 		cli.Exit(0)
 		return nil
+	}),
+	cli.CommandOptionFunc(func(cmd *cobra.Command) {
+		cmd.Deprecated = "use 'sfreleaser release package' to build the release artifacts (binaries, archives, .deb packages) of a Go application with the native builder, it keeps working for the other projects until they have an equivalent"
 	}),
 	OnCommandError(func(err error) {
 		fmt.Println("The build failed with the following error:")
@@ -136,7 +139,7 @@ func build(cmd *cobra.Command, args []string) error {
 
 			// Before the hooks run, so that a wrong platform fails fast.
 			var err error
-			if targets, err = selectNativeTargets(build.All, build.Platforms, runtime.GOOS, runtime.GOARCH); err != nil {
+			if targets, err = resolveNativeTargets(configuredPlatforms(), build.All, build.Platforms, runtime.GOOS, runtime.GOARCH); err != nil {
 				return err
 			}
 		}
