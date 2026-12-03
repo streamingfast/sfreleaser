@@ -98,8 +98,8 @@ func publishTag(global *GlobalModel, version string) error {
 	}
 
 	repository := global.Owner + "/" + global.Project
-	if _, _, err := maybeResultOf("gh api", "repos/"+repository+"/git/refs", "-f", "ref=refs/tags/"+version, "-f", "sha="+commit, "--silent"); err != nil {
-		return fmt.Errorf("creating tag %s on commit %s: %w", version, commit, err)
+	if output, _, err := maybeResultOf("gh api", "repos/"+repository+"/git/refs", "-f", "ref=refs/tags/"+version, "-f", "sha="+commit, "--silent"); err != nil {
+		return fmt.Errorf("creating tag %s on commit %s: %w\n%s", version, commit, err, strings.TrimSpace(output))
 	}
 
 	fmt.Printf("Tag %s created on commit %s\n", version, commit)
