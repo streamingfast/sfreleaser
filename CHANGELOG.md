@@ -7,8 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Changed
+
+- `sfreleaser release detect` now edits the release comment an earlier run posted on a pull request that no longer releases anything, saying merging will not release anything, instead of leaving the stale announcement. It needs `GITHUB_TOKEN` (or `GH_TOKEN`) and leaves the comment untouched without it.
+
 ### Fixed
 
+- Fix `sfreleaser release detect` releasing an older version when the pull request branch is behind a newer release: a version found in any section of the base changelog, not only the first, is no longer released.
 - Show the `gh api` error output when creating the release tag fails, instead of only `exit status 1`.
 
 ## v0.21.0

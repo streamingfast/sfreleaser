@@ -57,6 +57,18 @@ func changelogVersions(changelog io.Reader) (version string, firstSection string
 	return "", firstSection, scanner.Err()
 }
 
+// changelogHasVersion tells if any section of the changelog is version.
+func changelogHasVersion(changelog io.Reader, version string) (bool, error) {
+	scanner := bufio.NewScanner(changelog)
+	for scanner.Scan() {
+		if line := scanner.Text(); headerRegex.MatchString(line) && extractVersionFromHeader(line) == version {
+			return true, nil
+		}
+	}
+
+	return false, scanner.Err()
+}
+
 // versionRegex captures the release line prefix of a version like 'reth-v2.9.0-fh3.1', only
 // when a 'v' follows it, then the version.
 var versionRegex = regexp.MustCompile(`(?:([a-z][a-z0-9-]*?-)v)?v?([0-9]+\.[0-9]+\.[0-9]+[a-zA-Z0-9\-_\.]*)`)
