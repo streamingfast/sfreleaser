@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/kballard/go-shellquote"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/streamingfast/cli"
@@ -26,7 +27,7 @@ var ReleaseDetectCmd = Command(releaseDetect,
 		Decides whether a version should be released from the changelog.
 
 		The version is the first versioned section of the changelog. Nothing is released when
-		that version was already the first versioned section at --before, or when its tag
+		that version was already a section of the changelog at --before, or when its tag
 		already exists. The command fails when the version is not the first section of the
 		changelog, as the release notes are taken from the first section.
 
@@ -37,6 +38,10 @@ var ReleaseDetectCmd = Command(releaseDetect,
 		nothing is released), 'is_release_pr' ('true', empty when nothing is released) and 'preview_comment', the
 		Markdown announcing the version with its release notes, telling to wait for the current
 		workflow run before merging (empty when nothing is released).
+
+		On a GitHub Actions pull request that releases nothing, a release comment posted by an
+		earlier run is edited to tell that merging no longer releases anything. It requires
+		GITHUB_TOKEN (or GH_TOKEN), without it the comment is left untouched.
 	`),
 )
 
@@ -73,6 +78,7 @@ func releaseDetect(cmd *cobra.Command, _ []string) error {
 
 	if reason != "" {
 		fmt.Fprintln(os.Stderr, reason)
+		withdrawReleaseComment(reason)
 	}
 
 	if output := sflags.MustGetString(cmd, "github-output"); output != "" {
@@ -148,12 +154,12 @@ func (c releaseComment) Markdown() string {
 	pending, failed := "The release is being drafted", "Drafting the release failed"
 	if c.TagOnly {
 		pending, failed = "The tag is being checked", "Checking the tag failed"
-		fmt.Fprintf(&comment, "### Merging this PR will only tag %s\n\n", c.Version)
+		fmt.Fprintf(&comment, "%s only tag %s\n\n", releaseCommentHeading, c.Version)
 		comment.WriteString("> [!NOTE]\n> 🏷️ Tag only: nothing is built, no GitHub release is created and nothing is published.\n\n")
 	} else if isPrereleaseVersion(c.Version) {
-		fmt.Fprintf(&comment, "### Merging this PR will release %s (🧪 pre-release)\n\n", c.Version)
+		fmt.Fprintf(&comment, "%s release %s (🧪 pre-release)\n\n", releaseCommentHeading, c.Version)
 	} else {
-		fmt.Fprintf(&comment, "### Merging this PR will release %s\n\n", c.Version)
+		fmt.Fprintf(&comment, "%s release %s\n\n", releaseCommentHeading, c.Version)
 	}
 
 	switch c.Status {
@@ -178,6 +184,53 @@ func (c releaseComment) Markdown() string {
 	fmt.Fprintf(&comment, "<details><summary>Release notes</summary>\n\n%s\n\n</details>", notes)
 
 	return comment.String()
+}
+
+// releaseCommentHeading starts every release comment, see releaseComment.Markdown and
+// noReleaseComment.
+const releaseCommentHeading = "### Merging this PR will"
+
+// noReleaseComment replaces the release comment of a pull request that no longer releases
+// anything, reason being why.
+func noReleaseComment(reason string) string {
+	return fmt.Sprintf("%s not release anything\n\n> [!NOTE]\n> A release was announced here before, the changelog of this PR no longer makes one: %s.", releaseCommentHeading, strings.TrimSuffix(reason, "."))
+}
+
+// withdrawReleaseComment edits the release comment an earlier run posted on the pull request of
+// the GitHub Actions event, if any, telling that merging no longer releases anything. Outside of
+// an open pull request or without a GitHub token, it does nothing. A failure is only a warning.
+func withdrawReleaseComment(reason string) {
+	pullRequest, err := gitHubEventOpenPullRequest(os.Getenv("GITHUB_EVENT_NAME"), os.Getenv("GITHUB_EVENT_PATH"))
+	repository := os.Getenv("GITHUB_REPOSITORY")
+	if err != nil || pullRequest == 0 || repository == "" {
+		return
+	}
+
+	if os.Getenv("GH_TOKEN") == "" {
+		token := os.Getenv("GITHUB_TOKEN")
+		if token == "" {
+			fmt.Fprintln(os.Stderr, "No GITHUB_TOKEN, an earlier release comment on the pull request is left untouched")
+			return
+		}
+		cli.NoError(os.Setenv("GH_TOKEN", token), "Unable to set GH_TOKEN")
+	}
+
+	output, _, err := maybeResultOf("gh api --paginate", shellquote.Join(fmt.Sprintf("repos/%s/issues/%d/comments", repository, pullRequest),
+		"--jq", `.[] | select(.body | startswith("`+releaseCommentHeading+`")) | .id`))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Unable to list the comments of pull request #%d: %s\n", pullRequest, err)
+		return
+	}
+
+	ids := strings.Fields(output)
+	if len(ids) == 0 {
+		return
+	}
+
+	commentURL := fmt.Sprintf("repos/%s/issues/comments/%s", repository, ids[len(ids)-1])
+	if _, _, err := maybeResultOf("gh api --method PATCH", shellquote.Join(commentURL, "-f", "body="+noReleaseComment(reason))); err != nil {
+		fmt.Fprintf(os.Stderr, "Unable to edit the release comment of pull request #%d: %s\n", pullRequest, err)
+	}
 }
 
 // gitHubRunURL is the URL of the current GitHub Actions run, empty outside of GitHub Actions.
@@ -251,6 +304,35 @@ func gitHubEventPullRequest(eventName, eventPath string) (number int, mergeCommi
 	return event.PullRequest.Number, event.PullRequest.MergeCommitSHA, nil
 }
 
+// gitHubEventOpenPullRequest is the number of the pull request of a GitHub Actions
+// 'pull_request' event, zero for any other event and for a closed pull request.
+func gitHubEventOpenPullRequest(eventName, eventPath string) (int, error) {
+	if eventName != "pull_request" {
+		return 0, nil
+	}
+
+	content, err := os.ReadFile(eventPath)
+	if err != nil {
+		return 0, fmt.Errorf("reading GitHub event: %w", err)
+	}
+
+	var event struct {
+		Action      string `json:"action"`
+		PullRequest struct {
+			Number int `json:"number"`
+		} `json:"pull_request"`
+	}
+	if err := json.Unmarshal(content, &event); err != nil {
+		return 0, fmt.Errorf("decoding GitHub event: %w", err)
+	}
+
+	if event.Action == "closed" {
+		return 0, nil
+	}
+
+	return event.PullRequest.Number, nil
+}
+
 // detectRelease returns the version to release from the changelog content, or the reason
 // nothing is released. previous is the changelog content before the push, empty when unknown.
 func detectRelease(changelog, previous string, tagExists func(version string) bool) (version string, reason string, err error) {
@@ -264,12 +346,14 @@ func detectRelease(changelog, previous string, tagExists func(version string) bo
 	}
 
 	if previous != "" {
-		previousVersion, _, err := changelogVersions(strings.NewReader(previous))
+		// Any section counts, not only the first: a pull request branched before the latest
+		// release has an older version on top, which is already in the base changelog.
+		alreadyThere, err := changelogHasVersion(strings.NewReader(previous), version)
 		if err != nil {
 			return "", "", fmt.Errorf("reading previous changelog: %w", err)
 		}
 
-		if previousVersion == version {
+		if alreadyThere {
 			return "", fmt.Sprintf("Version %s was already in the changelog before, nothing to release", version), nil
 		}
 	}

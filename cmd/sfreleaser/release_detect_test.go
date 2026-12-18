@@ -3,8 +3,10 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/kballard/go-shellquote"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -32,6 +34,7 @@ func Test_detectRelease(t *testing.T) {
 		{"version not first section", "## Unreleased\n\n## v1.2.0\n", "## v1.1.0\n", noTag, "", "", "v1.2.0 must be the first section of the changelog, the release notes are taken from the first section"},
 		{"version without v prefix", "## 1.2.0\n", "## 1.1.0\n", noTag, "v1.2.0", "", ""},
 		{"pre-release version", "## v1.2.0-rc.1\n\n## v1.1.0\n", "## v1.1.0\n", noTag, "v1.2.0-rc.1", "", ""},
+		{"branch behind a newer release", "## v1.1.0\n\n## v1.0.0\n", "## v1.2.0\n\n## v1.1.0\n\n## v1.0.0\n", noTag, "", "Version v1.1.0 was already in the changelog before, nothing to release", ""},
 		{"previous without v prefix", "## v1.2.0\n", "## 1.2.0\n", noTag, "", "Version v1.2.0 was already in the changelog before, nothing to release", ""},
 	}
 
@@ -170,4 +173,30 @@ func Test_gitHubEventPullRequest(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 0, number)
 	assert.Equal(t, "", mergeCommit)
+}
+
+func Test_gitHubEventOpenPullRequest(t *testing.T) {
+	event := filepath.Join(t.TempDir(), "event.json")
+	require.NoError(t, os.WriteFile(event, []byte(`{"action":"synchronize","pull_request":{"number":321}}`), 0o600))
+
+	number, err := gitHubEventOpenPullRequest("pull_request", event)
+	require.NoError(t, err)
+	assert.Equal(t, 321, number)
+
+	number, err = gitHubEventOpenPullRequest("push", event)
+	require.NoError(t, err)
+	assert.Equal(t, 0, number)
+
+	require.NoError(t, os.WriteFile(event, []byte(`{"action":"closed","pull_request":{"number":321}}`), 0o600))
+	number, err = gitHubEventOpenPullRequest("pull_request", event)
+	require.NoError(t, err)
+	assert.Equal(t, 0, number)
+}
+
+func Test_noReleaseComment(t *testing.T) {
+	comment := noReleaseComment("Version v1.1.0 was already in the changelog before, nothing to release")
+
+	assert.True(t, strings.HasPrefix(comment, releaseCommentHeading))
+	assert.Equal(t, "### Merging this PR will not release anything\n\n> [!NOTE]\n> A release was announced here before, the changelog of this PR no longer makes one: Version v1.1.0 was already in the changelog before, nothing to release.", comment)
+	assert.Equal(t, []string{"gh", "api", "-f", "body=" + comment}, unquotedFlatten("gh api", shellquote.Join("-f", "body="+comment)))
 }
